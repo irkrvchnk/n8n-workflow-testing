@@ -1,0 +1,545 @@
+{
+  "name": "Testomat.io - Dual AI Review",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Parse the response\nconst response = JSON.parse($input.item.json.data);\nconst tests = response.data;\n\n// Extract and return each test\nreturn tests.map(test => ({\n  json: {\n    id: test.id,\n    title: test.attributes.title,\n    public_title: test.attributes['public-title'],\n    description: test.attributes.description || '',\n    priority: test.attributes.priority || 'normal',\n    state: test.attributes.state,\n    tags: test.attributes.tags || [],\n    suite_id: test.attributes['suite-id']\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -288
+      ],
+      "id": "cb7090f1-19dd-4acf-b1bd-eefdd73ea511",
+      "name": "Parse Tests"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4",
+          "mode": "list",
+          "cachedResultName": "GPT-4"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an experienced QA engineer. Improve this test case:\n\n**Original Title:** {{ $json.title }}\n**Original Description:** {{ $json.description }}\n**Priority:** {{ $json.priority }}\n**Tags:** {{ $json.tags.join(', ') }}\n\nRewrite it professionally:\n1. Make the title clear and specific (max 100 chars)\n2. Improve the description with:\n   - Clear preconditions\n   - Detailed sequential steps\n   - Expected results for each step\n3. Suggest appropriate tags if missing (e.g., @smoke, @regression, @security)\n4. Keep the same priority unless there's a good reason to change it\n\n**IMPORTANT:** Return result ONLY in pure JSON format without markdown blocks, backticks, or any other formatting:\n{\n  \"improved_title\": \"improved test title here\",\n  \"improved_description\": \"improved description with preconditions, steps, and expected results\",\n  \"suggested_tags\": [\"smoke\", \"regression\"],\n  \"suggested_priority\": \"high\",\n  \"improvement_notes\": \"brief explanation of what was improved\"\n}\n"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 1000
+        }
+      },
+      "id": "50f98288-05b4-48c5-acad-73f724b55ec6",
+      "name": "ChatGPT Improve TC",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.3,
+      "position": [
+        896,
+        -288
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "5Hn0C4jE5GTAmohQ",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the ChatGPT response\nconst chatgptMessage = $input.item.json.message.content;\n\n// Parse the JSON from the content\nlet improved;\ntry {\n  // Try to parse as clean JSON\n  improved = JSON.parse(chatgptMessage);\n} catch(e) {\n  // If it has markdown blocks, extract JSON\n  const match = chatgptMessage.match(/\\{[\\s\\S]*\\}/);\n  if (match) {\n    improved = JSON.parse(match[0]);\n  } else {\n    throw new Error('Failed to parse ChatGPT response');\n  }\n}\n\n// Get original test data from previous nodes\nconst originalTest = $('Split In Batches').item.json;\n\n// Combine original + improved data\nreturn {\n  json: {\n    // Original data\n    test_id: originalTest.id,\n    original_title: originalTest.title,\n    original_description: originalTest.description,\n    original_priority: originalTest.priority,\n    original_tags: originalTest.tags,\n    suite_id: originalTest.suite_id,\n    \n    // Improved data from ChatGPT\n    improved_title: improved.improved_title,\n    improved_description: improved.improved_description,\n    suggested_tags: improved.suggested_tags,\n    suggested_priority: improved.suggested_priority,\n    improvement_notes: improved.improvement_notes\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        -288
+      ],
+      "id": "b7db8671-128e-4d19-ab2c-86b1e646ad74",
+      "name": "Parse GTP output"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        656,
+        -288
+      ],
+      "id": "2a91dd7b-e5a4-4d62-b3a3-dcc417e03376",
+      "name": "Split In Batches"
+    },
+    {
+      "parameters": {
+        "sendTo": "EMAIL_TO_SEND_RESULT",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        -64
+      ],
+      "id": "617f5dfe-c99e-403a-8483-560892e0ca44",
+      "name": "Report results",
+      "webhookId": "c1336063-6ccb-4d10-9c1a-bd778a4fbb83",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "6xGKOLTLCzTEdyBr",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://app.testomat.io/api/{{ $json.ttProjectId }}/comments",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.ttAuthToken }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"data\": {\n    \"attributes\": {\n      \"body\": \"🤖 **AI Test Case Review & Suggestions**\\\\n\\\\n**📝 AI Suggested Improvements:**\\\\n- **Title:** {{ $json.improved_title }}\\\\n- **Priority:** {{ $json.suggested_priority }}\\\\n- **Tags:** {{ $json.suggested_tags.join(', ') }}\\\\n- **Description:**\\\\n{{ $json.improved_description }}\\\\n\\\\n{{ $json.improvement_notes ? '**Notes:** ' + $json.improvement_notes + '\\\\n' : '' }}---\\\\n\\\\n{{ $json.claude_approved ? '✅ **Claude Review - APPROVED**' : '❌ **Claude Review - REJECTED**' }}\\\\n\\\\n{{ $json.claude_approved ? '**Suggestions are high quality**' : '**Suggestions need improvement**' }}\\\\n\\\\n**Claude Score:** {{ $json.claude_score }}/10 {{ $json.claude_approved ? '✓' : '⚠️' }}\\\\n\\\\n{{ $json.claude_approved ? '**✓ Strengths:** ' + $json.claude_strengths.join(', ') : '**⚠️ Issues:** ' + $json.claude_weaknesses.join(', ') }}\\\\n\\\\n{{ $json.claude_approved ? '' : '**💡 Improvements needed:** ' + $json.claude_improvements.join(', ') + '\\\\n\\\\n' }}**📋 Recommendation:** {{ $json.claude_recommendation }}\\\\n\\\\n---\\\\n{{ $json.claude_approved ? '*AI suggestions approved - ready to apply*' : '*Manual review required before applying changes*' }}\",\n      \"commentable-type\": \"test\",\n      \"commentable-id\": \"{{ $json.test_id }}\",\n      \"deleted-at\": null\n    },\n    \"type\": \"comments\"\n  },\n  \"test_id\": \"{{ $json.test_id }}\"\n}",
+        "options": {}
+      },
+      "id": "eb10de1d-5c9d-4f76-ab28-1264bc47e8a9",
+      "name": "Add comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.item.json.content[0].text;\n\nlet review;\ntry {\n  review = JSON.parse(response);\n} catch(e) {\n  const match = response.match(/\\{[\\s\\S]*\\}/);\n  if (match) {\n    review = JSON.parse(match[0]);\n  } else {\n    throw new Error('Failed to parse Claude response');\n  }\n}\n\nreturn {\n  ...$('Parse GTP output').item.json,\n  claude_score: review.score,\n  claude_approved: review.approved,\n  claude_strengths: review.strengths,\n  claude_weaknesses: review.weaknesses || [],\n  claude_improvements: review.improvements_needed,\n  claude_recommendation: review.final_recommendation\n};"
+      },
+      "id": "d231a784-9fb9-4b32-9914-68dfc70d5c62",
+      "name": "Parse Claude",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1728,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-api-key",
+              "value": "={{ $json.claudeApiKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-20250514\",\n  \"max_tokens\": 2000,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a senior QA engineer with 10+ years experience.\\nReview the work of a junior QA who improved a test case.\\n**ORIGINAL test case:**\\nTitle: {{ $json.original_title }}\\nDescription: {{ $json.original_description }}\\nPriority: {{ $json.original_priority }}\\n**IMPROVED test case (by ChatGPT):**\\nTitle: {{ $json.improved_title }}\\nDescription: {{ $json.improved_description.replace(/\\n/g, '\\\\n').replace(/\"/g, '\\\\\"') }}\\nSuggested tags: {{ $json.suggested_tags.join(', ') }}\\nSuggested priority: {{ $json.suggested_priority }}\\n**Your task:**\\n1. Rate quality from 1 to 10\\n2. Are the improvements actually good?\\n3. Any errors or issues?\\n4. What else can be improved?\\n5. Does it meet testing standards?\\n6. Should we apply these changes?\\n**IMPORTANT:** Return result ONLY in pure JSON format without markdown blocks:\\n{\\n  \\\"score\\\": 8,\\n  \\\"approved\\\": true,\\n  \\\"strengths\\\": [\\\"list of strengths\\\"],\\n  \\\"weaknesses\\\": [\\\"list of weaknesses\\\"],\\n  \\\"improvements_needed\\\": [\\\"what else to improve\\\"],\\n  \\\"final_recommendation\\\": \\\"detailed recommendation\\\"\\n}\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "9de91791-50b2-478a-8bed-fecf30a2da53",
+      "name": "Claude Review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1552,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  test_id: $json.test_id,\n  original_title: $json.original_title,\n  improved_title: $json.improved_title,\n  claude_approved: $json.claude_approved,\n  claude_score: $json.claude_score,\n  claude_recommendation: $json.claude_recommendation\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        -64
+      ],
+      "id": "b8190c7d-97e9-4a79-b005-b183582e2fd4",
+      "name": "Store Result"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2112,
+        -64
+      ],
+      "id": "10754cbc-10e7-497b-8e94-0acfc201e3f2",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst approved = [];\nconst rejected = [];\n\n// Extract items from the nested structure\nfor (const item of items) {\n  // Handle the nested data structure\n  const dataArray = item.json.data || [item.json];\n  \n  for (const test of dataArray) {\n    const data = {\n      test_id: test.test_id,\n      title: test.improved_title || test.original_title,\n      score: test.claude_score,\n      recommendation: test.claude_recommendation\n    };\n    \n    if (test.claude_approved) {\n      approved.push(data);\n    } else {\n      rejected.push(data);\n    }\n  }\n}\n\nreturn [{\n  json: {\n    approved: approved,\n    rejected: rejected,\n    total: approved.length + rejected.length,\n    approved_count: approved.length,\n    rejected_count: rejected.length\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2288,
+        -64
+      ],
+      "id": "3537bdf7-eb3d-4e5f-a7a1-34d0def30072",
+      "name": "Format Results"
+    },
+    {
+      "parameters": {
+        "jsCode": "const baseUrl = \"https://app.testomat.io/projects/testai-929ad/test\";\n\nlet emailBody = `\n<h2>AI Test Case Review Summary</h2>\n<p><strong>Total Reviewed:</strong> ${$json.total}</p>\n<p><strong>Approved:</strong> ${$json.approved_count} ✅</p>\n<p><strong>Rejected:</strong> ${$json.rejected_count} ❌</p>\n\n<hr>\n\n<h3>✅ Approved Tests (${$json.approved_count})</h3>\n<ul>\n`;\n\n$json.approved.forEach(test => {\n  emailBody += `<li><a href=\"${baseUrl}/${test.test_id}/\">${test.title}</a> - Score: ${test.score}/10</li>\\n`;\n});\n\nemailBody += `</ul>\n\n<h3>❌ Rejected Tests (${$json.rejected_count})</h3>\n<ul>\n`;\n\n$json.rejected.forEach(test => {\n  emailBody += `<li><a href=\"${baseUrl}/${test.test_id}/\">${test.title}</a> - Score: ${test.score}/10<br><em>${test.recommendation}</em></li>\\n`;\n});\n\nemailBody += `</ul>`;\n\nreturn {\n  subject: `AI Review Complete: ${$json.approved_count} Approved, ${$json.rejected_count} Rejected`,\n  body: emailBody\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        -64
+      ],
+      "id": "1182062e-5c3d-4f99-bcd9-08bb82badf7b",
+      "name": "Create Email Template"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        -288
+      ],
+      "id": "5061856b-b044-47bb-a6d7-d85359eb8f14",
+      "name": "Click"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://app.testomat.io/api/login",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"api_token\": \"{{ $json.staticData.TT_API_KEY }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -48,
+        -288
+      ],
+      "id": "e79e0eda-f55d-42bf-84cf-37faa48fb6d1",
+      "name": "TESTOMAT: login"
+    },
+    {
+      "parameters": {
+        "url": "=https://app.testomat.io/api/{{ $json.staticData.TT_PROJECT_ID }}/tests",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.staticData.TT_AUTH_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ca82afcb-2e28-409b-b2f7-b4cb22d8c37c",
+      "name": "TESTOMAT: get all TC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        304,
+        -288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData(\"global\");\nstaticData.TT_API_KEY = \"TESTOMAT_API_KEY_HERE\";\nstaticData.TT_PROJECT_ID = \"PROJECT_ID_FROM_TESTOMAT\";\nstaticData.TT_AUTH_TOKEN = null;\n\nreturn {staticData};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        -288
+      ],
+      "id": "b36e556c-b7d5-431b-9796-e2dfe99a2f63",
+      "name": "Setup ENV"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData(\"global\");\nstaticData.TT_AUTH_TOKEN = JSON.parse($json.data).jwt;\n\nreturn { staticData };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        -288
+      ],
+      "id": "64a831dc-6a12-4f08-9906-3c1595e98667",
+      "name": "Save auth token"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData(\"global\");\n\nreturn items.map(item => ({\n  ...item.json,\n  claudeApiKey: staticData.CLAUDE_API_KEY\n}));;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        -288
+      ],
+      "id": "a5e48fd8-c7ef-4a76-ac82-53207cde08dc",
+      "name": "Get Claude Key"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData(\"global\");\n\nreturn items.map(item => ({\n  ...item.json,\n  ttAuthToken: staticData.TT_AUTH_TOKEN,\n  ttProjectId: staticData.TT_PROJECT_ID\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        -288
+      ],
+      "id": "54684df0-7f50-4520-8e54-3066d6b9506b",
+      "name": "Get auth token"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Parse Tests": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ChatGPT Improve TC": {
+      "main": [
+        [
+          {
+            "node": "Parse GTP output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse GTP output": {
+      "main": [
+        [
+          {
+            "node": "Get Claude Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [],
+        [
+          {
+            "node": "ChatGPT Improve TC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Claude": {
+      "main": [
+        [
+          {
+            "node": "Store Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get auth token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Review": {
+      "main": [
+        [
+          {
+            "node": "Parse Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Result": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Format Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Results": {
+      "main": [
+        [
+          {
+            "node": "Create Email Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Email Template": {
+      "main": [
+        [
+          {
+            "node": "Report results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Click": {
+      "main": [
+        [
+          {
+            "node": "Setup ENV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TESTOMAT: login": {
+      "main": [
+        [
+          {
+            "node": "Save auth token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TESTOMAT: get all TC": {
+      "main": [
+        [
+          {
+            "node": "Parse Tests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setup ENV": {
+      "main": [
+        [
+          {
+            "node": "TESTOMAT: login",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save auth token": {
+      "main": [
+        [
+          {
+            "node": "TESTOMAT: get all TC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Claude Key": {
+      "main": [
+        [
+          {
+            "node": "Claude Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get auth token": {
+      "main": [
+        [
+          {
+            "node": "Add comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "2e6d8807-ef8f-4bbf-a618-5a5ea5d2b3db",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8de4c5662e066bc267e7b98365b63dd2c6f4cdd8c730db5102b0599712490f7c"
+  },
+  "id": "IZVu_V5e7fcjGl6My8WT7",
+  "tags": []
+}
